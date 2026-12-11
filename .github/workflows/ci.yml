@@ -1,0 +1,74 @@
+name: CI
+
+# Pull request and main-branch checks on Linux and Windows.
+# Releases stay in release.yml (tags and manual runs only).
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+
+# Only newer runs of the same PR cancel each other. Main runs stay independent.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        # macOS has its own workflow, macos.yml (README.md, "macOS builds").
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      # Every platform builds, tests and lints the default features, with
+      # audio, as release.yml builds them, so audio-only breakage shows on
+      # the PR.
+      FEATURES: ''
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # Keep text fixtures (levels, ganis, scripts) byte-for-byte on Windows.
+      - name: No line-ending conversion
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      # ALSA for audio; libxkbcommon-x11 for the start-window smoke on Xvfb.
+      - name: ALSA development files (Linux audio)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config libxkbcommon-x11-0
+      # Docs-only leak scrub (#537): no code addresses, decompiler names or
+      # public IPv4 literals in documentation/. Linux is enough.
+      - name: Documentation leak check
+        env:
+          LAB_LEAK_DENYLIST: ${{ secrets.LAB_LEAK_DENYLIST }}
+          LAB_LEAK_REQUIRE_DENYLIST: ${{ github.event.pull_request.head.repo.fork != true }}
+        if: runner.os == 'Linux'
+        run: |
+          python3 -m pip install --user pytest
+          python3 tools/leak-check/check_docs.py
+          python3 .github/scripts/check_lab_leaks.py
+          python3 -m pytest tools/leak-check -q
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Build
+        run: cargo build --workspace $FEATURES
+      - name: Test
+        run: cargo test --workspace --no-fail-fast $FEATURES
+        if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+      - name: Format
+        if: ${{ !cancelled() }}
+        run: cargo fmt --all -- --check
+      - name: Clippy
+        if: ${{ !cancelled() }}
+        run: cargo clippy --workspace --all-targets $FEATURES -- -D warnings
+      # The start window joins a loopback stand-in with one version of each
+      # line, runs the client in this process and comes back (#469).
+      - name: One program, each line, back to the start window
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: |
+          xvfb-run -a -s "-screen 0 1280x1024x24" tools/launcher-smoke.sh \
+            "$PWD/target/debug/seihai" "$RUNNER_TEMP/smoke" 2.22 3.04 5.12 6.03r7 graal3d

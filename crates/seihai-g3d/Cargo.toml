@@ -1,0 +1,35 @@
+[package]
+name = "seihai-g3d"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# Graal3D (February 2000): the standalone 3D client with its own server
+# (`GR3DV002`). Not the Torque 3D of the 3.x–5.x clients, which is
+# seihai-ato's. Stage 1: the wire (login, props, chat, level receive, the
+# peer-to-peer UDP) and the `.x` level reader. Stage 2: a software renderer,
+# walking, jumping, the follow camera and the chat log in a window.
+[lib]
+name = "seihai_g3d"
+path = "src/lib.rs"
+
+[[bin]]
+name = "seihai-g3d"
+path = "src/main.rs"
+
+[dependencies]
+seihai-core.workspace = true
+# `window::run_native`: its eframe windows open with wgpu where OpenGL 2.0
+# is missing (#475).
+seihai-play = { path = "../seihai-play" }
+# The window. Same version as seihai-mae.
+minifb = "0.27"
+# The start window (the connect form). Same versions as seihai-mae.
+eframe = "0.29"
+egui = "0.29"
+
+[features]
+default = ["audio"]
+# Sound through seihai-core's device output. On by default; on Linux it
+# needs the ALSA development files. `--no-default-features` leaves it out.
+audio = ["seihai-core/audio"]
